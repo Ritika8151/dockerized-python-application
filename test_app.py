@@ -6,4 +6,4 @@ def test_home():
     response = client.get("/")
 
     assert response.status_code == 200
-    assert b"Hello Broken" in response.data
+    assert b"Hello Ritika" in response.data
