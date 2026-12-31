@@ -87,7 +87,7 @@ jobs:
           docker pull $IMAGE:${{ github.sha }}
           docker run -d --name deployed-app -p 5000:5000 $IMAGE:${{ github.sha }}
           sleep 5
-          curl -f http://localhost:5000/
+          curl -f http://localhost:5001/
 
   rollback:
     needs: [build-and-deploy, deploy]
