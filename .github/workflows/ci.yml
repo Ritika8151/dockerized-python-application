@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -35,19 +36,30 @@ jobs:
         run: pytest
 
       - name: Set up Docker Buildx
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         uses: docker/setup-buildx-action@v3
 
       - name: Login to GitHub Container Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Save previous image
+        if: github.event_name != 'pull_request'
+        run: |
+          IMAGE=ghcr.io/ritika8151/dockerized-python-application
+          if docker pull $IMAGE:latest; then
+            docker tag $IMAGE:latest $IMAGE:previous
+            docker push $IMAGE:previous
+          else
+            echo "No previous image found. First deployment."
+          fi
+
       - name: Build and publish Docker image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -55,3 +67,46 @@ jobs:
           tags: |
             ghcr.io/ritika8151/dockerized-python-application:${{ github.sha }}
             ghcr.io/ritika8151/dockerized-python-application:latest
+
+  deploy:
+    needs: build-and-deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Login to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy application
+        run: |
+          IMAGE=ghcr.io/ritika8151/dockerized-python-application
+          docker pull $IMAGE:${{ github.sha }}
+          docker run -d --name deployed-app -p 5000:5000 $IMAGE:${{ github.sha }}
+          sleep 5
+          curl -f http://localhost:5000/
+
+  rollback:
+    needs: [build-and-deploy, deploy]
+    if: always() && needs.deploy.result == 'failure' && needs.build-and-deploy.result == 'success'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Login to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rollback to previous image
+        run: |
+          IMAGE=ghcr.io/ritika8151/dockerized-python-application
+          docker pull $IMAGE:previous
+          docker run -d --name rollback-app -p 5000:5000 $IMAGE:previous
+          sleep 5
+          curl -f http://localhost:5000/
+          echo "Rollback successful"
